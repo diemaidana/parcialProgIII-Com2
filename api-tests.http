@@ -1,0 +1,162 @@
+### Archivo de Pruebas de API - Sistema FlyControl
+### Este archivo (.http) puede ser ejecutado directamente en IntelliJ IDEA o VS Code (con la extensión REST Client)
+### Permite simular los escenarios de prueba obligatorios para el parcial.
+
+@base_url = http://localhost:8080/api
+
+### ==========================================
+### 1. PRUEBAS DE PASAJEROS (CRUD Y VALIDACIONES)
+### ==========================================
+
+### 1.1 Crear Pasajero Regular Válido
+POST {{base_url}}/pasajeros
+Content-Type: application/json
+
+{
+  "nombreApellido": "Juan Pérez",
+  "pasaporte": "ARG123456",
+  "esFrecuenteVip": false
+}
+
+### 1.2 Crear Pasajero VIP Válido
+POST {{base_url}}/pasajeros
+Content-Type: application/json
+
+{
+  "nombreApellido": "Eduardo Mango",
+  "pasaporte": "VIP789012",
+  "esFrecuenteVip": true
+}
+
+### 1.3 Error de Validación: Nombre vacío y Pasaporte inválido
+POST {{base_url}}/pasajeros
+Content-Type: application/json
+
+{
+  "nombreApellido": "",
+  "pasaporte": "",
+  "esFrecuenteVip": false
+}
+### Esperado: 400 Bad Request con los mensajes de error correspondientes.
+
+### 1.4 Obtener todos los pasajeros (con o sin filtros)
+GET {{base_url}}/pasajeros?nombre=Juan
+Content-Type: application/json
+
+
+### ==========================================
+### 2. PRUEBAS DE RESERVAS Y OVERBOOKING
+### ==========================================
+
+### 2.1 Crear nueva reserva en estado PENDIENTE (Vuelo ID 2 - Capacidad: 10)
+### Nota: El ID del pasajero debe coincidir con uno creado previamente (ej: 1)
+POST {{base_url}}/reservas
+Content-Type: application/json
+
+{
+  "idPasajero": 1,
+  "idVuelo": 2
+}
+### Esperado: 201 Created. Estado inicial: PENDIENTE.
+
+
+### 2.2 Intentar reservar en un vuelo PASADO (Vuelo ID 7)
+POST {{base_url}}/reservas
+Content-Type: application/json
+
+{
+  "idPasajero": 1,
+  "idVuelo": 7
+}
+### Esperado: 400 Bad Request o Custom Exception (El vuelo ya ocurrió).
+
+
+### 2.3 Simular Overbooking Crítico (Límite +20%)
+### El vuelo ID 2 tiene capacidad 10. El límite estricto es 12 (10 + 20%).
+### Envía esta petición múltiples veces de manera consecutiva para llenar el pool de overbooking.
+### Si lo consideras necesario por validaciones, puedes cambiar el idPasajero, en caso de no permitir repetidos.
+POST {{base_url}}/reservas
+Content-Type: application/json
+
+{
+  "idPasajero": 2,
+  "idVuelo": 2
+}
+### Esperado para las primeras 12: 201 Created.
+### Esperado para la reserva número 13: 409 Conflict o 400 Bad Request (Custom Exception: Límite de overbooking superado).
+
+
+### ==========================================
+### 3. FLUJO DE CONFIRMACIÓN Y REASIGNACIÓN
+### ==========================================
+
+### 3.1 Confirmar una reserva cuando hay lugar físico (Vuelo con espacio)
+### Reemplazar {id} por el ID de una reserva asociada a un vuelo con espacio.
+POST {{base_url}}/reservas/1/confirmar
+Content-Type: application/json
+
+### Esperado: 200 OK. Estado cambia a 'CONFIRMADA'.
+
+
+### 3.2 Confirmar una reserva SOBREPASADA (Caso Reasignación)
+### Si llenaste el Vuelo 2 (IDs de reserva del 1 al 12), las reservas del 1 al 10 se confirmarán bien.
+### Al intentar confirmar la reserva 11 o 12 (que exceden la capacidad física de 10):
+POST {{base_url}}/reservas/11/confirmar
+Content-Type: application/json
+
+### Esperado: 200 OK. El sistema detecta que el avión físico está lleno,
+### busca el vuelo más cercano (Mar del Plata -> Buenos Aires, ej: Vuelo ID 3) 
+### y cambia el estado de la reserva a 'REASIGNADA', vinculándola al nuevo vuelo.
+
+### 3.3 Confirmar una reserva sin posible reasignacion (Reembolso)
+### Crear 6 reservas para el vuelo con id 23, el unico vuelo de Rosario a Buenos Aires
+POST {{base_url}}/reservas
+Content-Type: application/json
+
+{
+  "idPasajero": 2,
+  "idVuelo": 23
+}
+
+### Luego confirma las reservas. La sexta deberia devolver un reembolsoDTO
+
+POST {{base_url}}/reservas/11/confirmar
+Content-Type: application/json
+
+### ==========================================
+### 4. CANCELACIONES Y REEMBOLSOS
+### ==========================================
+
+### 4.1 Cancelación con Anticipación (> 48hs) - Pasajero REGULAR
+### Reemplazar con el ID de una reserva confirmada con tiempo de sobra.
+POST {{base_url}}/reservas/1/cancelar
+Content-Type: application/json
+
+### Esperado: 200 OK. Retorna ReembolsoDTO con el 100% del dinero devuelto.
+
+
+### 4.2 Cancelación Tardía (< 48hs) - Pasajero REGULAR (Penalización del 30%)
+### El Vuelo ID 1 sale mañana (menos de 48hs). Si creás una reserva ahí y la cancelás:
+POST {{base_url}}/reservas/2/cancelar
+Content-Type: application/json
+
+### Esperado: 200 OK. Retorna ReembolsoDTO mostrando la retención: solo se devuelve el 70%.
+
+
+### 4.3 Cancelación Tardía (< 48hs) - Pasajero VIP (Sin penalización)
+### Si la reserva pertenece a un pasajero VIP (esFrecuenteVip = true):
+POST {{base_url}}/reservas/3/cancelar
+Content-Type: application/json
+
+### Esperado: 200 OK. Retorna ReembolsoDTO con el 100% devuelto por el beneficio VIP.
+
+
+### ==========================================
+### 5. BAJA LÓGICA DE PASAJEROS
+### ==========================================
+
+### 5.1 Intentar borrar pasajero con reservas PENDIENTES
+DELETE {{base_url}}/pasajeros/1
+Content-Type: application/json
+
+### Esperado: 400 Bad Request (No se puede dar de baja un pasajero con reservas activas/pendientes).
